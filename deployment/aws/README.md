@@ -1,3 +1,22 @@
+# AWS Deployment Status
+
+Updated: November 29, 2026
+
+The AWS backend deployment and cloud integration testing
+have been completed.
+
+For the current implementation, refer to:
+
+- [Deployment and Architecture](DEPLOYMENT.md)
+- [Integration Testing Results](TESTING.md)
+- [Backend Operations Guide](OPERATIONS.md)
+- [Security Configuration](SECURITY.md)
+
+The following original preparation document is retained
+for historical reference.
+
+---
+
 
 # AWS Deployment Preparation
 
