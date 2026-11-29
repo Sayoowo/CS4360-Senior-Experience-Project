@@ -16,6 +16,7 @@ from src.data.cicids_loader import DEFAULT_CICIDS_DIR, get_cicids_files, load_ci
 from src.data.prepare_cicids_data import RANDOM_STATE, split_file_data
 
 DEMO_ROWS = 25_000
+MIN_PER_TYPE = 20  # every attack type appears at least this often (or all its rows, if fewer)
 DEMO_PATH = Path("artifacts/cicids2017/demo.csv.gz")
 
 
@@ -35,9 +36,17 @@ def build_demo(data_dir=DEFAULT_CICIDS_DIR, out_path=DEMO_PATH, n_rows=DEMO_ROWS
     gc.collect()
 
     if n_rows < len(test):
-        demo, _ = train_test_split(
+        demo, rest = train_test_split(
             test, train_size=n_rows, stratify=test["Label"], random_state=RANDOM_STATE
         )
+        # rare attack types may be missing from the sample: top them up from the rows left over
+        have = demo["Label"].value_counts()
+        extra = []
+        for label, n_in_test in test["Label"].value_counts().items():
+            need = min(MIN_PER_TYPE, n_in_test) - have.get(label, 0)
+            if need > 0:
+                extra.append(rest[rest["Label"] == label].sample(need, random_state=RANDOM_STATE))
+        demo = pd.concat([demo, *extra]).sample(frac=1, random_state=RANDOM_STATE)  # shuffle again
     else:
         demo = test
     demo = demo.reset_index(drop=True)

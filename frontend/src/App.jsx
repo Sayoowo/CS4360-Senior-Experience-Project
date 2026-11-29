@@ -292,7 +292,7 @@ function App() {
           <h2>Network Traffic Overview</h2>
 
           <p>
-            Normal vs. flagged records. The NSL-KDD test set has no
+            Normal vs. flagged records. The {datasetName} replay has no
             timestamps, so each window is an equal slice of the file.
           </p>
 
@@ -525,7 +525,7 @@ function App() {
         </section>
 
         <p className="demo-note">
-          Replay of the NSL-KDD test file, served by the detection API
+          Replay of the {datasetName} test data, served by the detection API
           ({API_URL}). This is recorded data, not live network traffic.
         </p>
       </main>
