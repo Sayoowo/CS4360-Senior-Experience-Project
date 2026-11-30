@@ -1,3 +1,5 @@
+from __future__ import annotations  # lets "int | None" work on Python 3.9
+
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any
