@@ -1,5 +1,6 @@
 
 import { useEffect, useState } from 'react'
+import { describeAlert, FAMILY_INFO } from './attackInfo'
 import {
   LineChart,
   Line,
@@ -16,17 +17,31 @@ import './App.css'
 const API_URL = import.meta.env.VITE_API_URL ?? 'http://127.0.0.1:8000'
 const ALERT_LIMIT = 50
 
+const scoreFormat = new Intl.NumberFormat('en-US', {
+  notation: 'compact',
+  maximumFractionDigits: 1,
+})
+
+function formatScore(score) {
+  return `${scoreFormat.format(score)}×`
+}
+
 async function getJson(path, signal) {
   const res = await fetch(`${API_URL}${path}`, { signal })
+
   if (!res.ok) {
     throw new Error(`${path} returned ${res.status}`)
   }
+
   return res.json()
 }
 
 function App() {
   const [models, setModels] = useState([])
   const [model, setModel] = useState('autoencoder')
+  const [focus, setFocus] = useState('top')
+  const [datasets, setDatasets] = useState([])
+  const [dataset, setDataset] = useState('nslkdd')
   const [summary, setSummary] = useState(null)
   const [alerts, setAlerts] = useState([])
   const [networkData, setNetworkData] = useState([])
@@ -35,27 +50,46 @@ function App() {
   const [error, setError] = useState(null)
   const [selectedAlert, setSelectedAlert] = useState(null)
 
-  // Model list for the picker
+  // Load the list of datasets once
   useEffect(() => {
     const controller = new AbortController()
-    getJson('/models', controller.signal)
-      .then(setModels)
+
+    getJson('/datasets', controller.signal)
+      .then(setDatasets)
       .catch(err => {
-        if (err.name !== 'AbortError') setError(err.message)
+        if (err.name !== 'AbortError') {
+          setError(err.message)
+        }
       })
+
     return () => controller.abort()
   }, [])
 
-  // Dashboard data for the selected model
+  // Load available detection models for the selected dataset
   useEffect(() => {
     const controller = new AbortController()
-    const q = `model=${encodeURIComponent(model)}`
+
+    getJson(`/models?dataset=${dataset}`, controller.signal)
+      .then(setModels)
+      .catch(err => {
+        if (err.name !== 'AbortError') {
+          setError(err.message)
+        }
+      })
+
+    return () => controller.abort()
+  }, [dataset])
+
+  // Load dashboard data for the selected model
+  useEffect(() => {
+    const controller = new AbortController()
+    const q = `model=${encodeURIComponent(model)}&focus=${focus}&dataset=${dataset}`
 
     Promise.all([
       getJson(`/summary?${q}`, controller.signal),
       getJson(`/alerts?${q}&limit=${ALERT_LIMIT}`, controller.signal),
       getJson(`/traffic?${q}`, controller.signal),
-      getJson('/investigations', controller.signal),
+      getJson(`/investigations?${q}&limit=${ALERT_LIMIT}`, controller.signal),
     ])
       .then(([summaryData, alertData, trafficData, investigationData]) => {
         setSummary(summaryData)
@@ -66,18 +100,53 @@ function App() {
       })
       .catch(err => {
         if (err.name === 'AbortError') return
+
         setError(err.message)
         setLoading(false)
       })
 
     return () => controller.abort()
-  }, [model])
+  }, [model, focus, dataset])
+
+  // Escape closes the alert pop-up
+  useEffect(() => {
+    function onKey(event) {
+      if (event.key === 'Escape') setSelectedAlert(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  function changeDataset(key) {
+    const next = datasets.find(d => d.key === key)
+    setDataset(key)
+    setModel(next?.default_model ?? 'autoencoder')
+    setModels([])
+    setLoading(true)
+    setError(null)
+    setSelectedAlert(null)
+  }
 
   function changeModel(key) {
     setModel(key)
     setLoading(true)
     setError(null)
     setSelectedAlert(null)
+  }
+
+  function changeFocus(value) {
+    setFocus(value)
+    setLoading(true)
+    setError(null)
+    setSelectedAlert(null)
+  }
+
+  function hoverText(alertId) {
+    const result = investigations.find(r => r.alert_id === alertId)
+    if (!result) return undefined
+    const parts = result.explanation.split(' | ')
+    const reason = parts.length > 2 ? parts.slice(2).join(' → ') : parts[0]
+    return `${result.verdict} (${Math.round(result.confidence_score * 100)}%): ${reason}`
   }
 
   const selectedInvestigation = selectedAlert
@@ -88,6 +157,9 @@ function App() {
 
   const modelName =
     models.find(m => m.key === model)?.name ?? model
+
+  const datasetName =
+    datasets.find(d => d.key === dataset)?.name ?? dataset
 
   return (
     <div className="app">
@@ -109,9 +181,34 @@ function App() {
         <h1>Security Dashboard</h1>
         <p>Network Anomaly Detection & Threat Analysis</p>
 
-        {/* Model picker */}
+        {/* Detection model selector */}
         <div className="controls">
+          <label htmlFor="dataset-select">Dataset</label>
+
+          <select
+            id="dataset-select"
+            value={dataset}
+            onChange={event => changeDataset(event.target.value)}
+            disabled={datasets.length === 0}
+          >
+            {datasets.length === 0 && (
+              <option value={dataset}>{dataset}</option>
+            )}
+
+            {datasets.map(d => (
+              <option
+                key={d.key}
+                value={d.key}
+                disabled={!d.ready}
+                title={d.ready ? undefined : d.reason}
+              >
+                {d.name}{d.ready ? '' : ' (not set up yet)'}
+              </option>
+            ))}
+          </select>
+
           <label htmlFor="model-select">Detection model</label>
+
           <select
             id="model-select"
             value={model}
@@ -121,14 +218,27 @@ function App() {
             {models.length === 0 && (
               <option value={model}>{model}</option>
             )}
+
             {models.map(m => (
               <option key={m.key} value={m.key}>
                 {m.name}
               </option>
             ))}
           </select>
+
+          <label htmlFor="focus-select">Alert list</label>
+
+          <select
+            id="focus-select"
+            value={focus}
+            onChange={event => changeFocus(event.target.value)}
+          >
+            <option value="top">Highest scores</option>
+            <option value="uncertain">Uncertain (agent investigated)</option>
+          </select>
         </div>
 
+        {/* API error message */}
         {error && (
           <p className="error-banner" role="alert">
             Could not reach the detection API at {API_URL} ({error}).
@@ -137,28 +247,38 @@ function App() {
           </p>
         )}
 
+        {/* Loading indicator */}
         {loading && !error && (
-          <p className="loading-note">Loading {modelName} results…</p>
+          <p className="loading-note">
+            Loading {modelName} results…
+          </p>
         )}
 
         {/* Statistics */}
         <div className="stats">
           <div className="stat-card">
-            <h3>Total Alerts</h3>
-            <h2>{summary ? summary.flagged.toLocaleString() : '–'}</h2>
+            <h3>Total Alerts (flagged by model)</h3>
+            <h2>
+              {summary ? summary.flagged.toLocaleString() : '–'}
+            </h2>
           </div>
 
           <div className="stat-card">
-            <h3>Pending Investigation</h3>
-            <h2>{summary ? summary.pending.toLocaleString() : '–'}</h2>
+            <h3>Investigated by Agent</h3>
+            <h2>
+              {summary ? summary.investigated.toLocaleString() : '–'}
+            </h2>
           </div>
 
           <div className="stat-card">
-            <h3>Completed</h3>
-            <h2>{summary ? summary.completed.toLocaleString() : '–'}</h2>
+            <h3>Confident (no investigation needed)</h3>
+            <h2>
+              {summary ? summary.confident.toLocaleString() : '–'}
+            </h2>
           </div>
         </div>
 
+        {/* Detection model performance */}
         {summary && (
           <p className="model-metrics">
             {modelName} on {summary.rows.toLocaleString()} test records —
@@ -170,8 +290,9 @@ function App() {
         {/* Network traffic chart */}
         <section id="traffic" className="traffic-section">
           <h2>Network Traffic Overview</h2>
+
           <p>
-            Normal vs. flagged records. The NSL-KDD test set has no
+            Normal vs. flagged records. The {datasetName} replay has no
             timestamps, so each window is an equal slice of the file.
           </p>
 
@@ -219,20 +340,23 @@ function App() {
         {/* Security alerts */}
         <section id="alerts">
           <h2>Recent Security Alerts</h2>
+
           <p>
-            Top {ALERT_LIMIT} most suspicious records. Score is how many
-            times over the model threshold the record is. Click an alert
-            to view its details.
+            {focus === 'uncertain'
+              ? `The ${ALERT_LIMIT} highest-scoring alerts the detectors were unsure about, each investigated by the agent.`
+              : `The ${ALERT_LIMIT} alerts with the highest scores.`}{' '}
+            Score shows how many times over the alert threshold a record
+            is. Click an alert to view its details.
           </p>
 
           <table>
             <thead>
               <tr>
                 <th>Alert ID</th>
-                <th>Attack Type</th>
-                <th>True Label</th>
-                <th>Anomaly Score</th>
-                <th>Status</th>
+                <th>Attack Family</th>
+                <th>Attack Name (dataset label)</th>
+                <th>Score (× threshold)</th>
+                <th>Agent</th>
               </tr>
             </thead>
 
@@ -242,10 +366,12 @@ function App() {
                   <td colSpan={5}>No alerts.</td>
                 </tr>
               )}
+
               {alerts.map(alert => (
                 <tr
                   key={alert.id}
                   className="clickable-row"
+                  title={hoverText(alert.id)}
                   onClick={() => setSelectedAlert(alert)}
                   onKeyDown={event => {
                     if (
@@ -262,7 +388,7 @@ function App() {
                   <td>{alert.id}</td>
                   <td>{alert.type}</td>
                   <td>{alert.true_label}</td>
-                  <td>{alert.score.toFixed(2)}×</td>
+                  <td>{formatScore(alert.score)}</td>
                   <td>
                     <span className={`status ${alert.status}`}>
                       {alert.status}
@@ -276,7 +402,17 @@ function App() {
 
         {/* Selected alert details */}
         {selectedAlert && (
-          <section className="alert-details">
+          <div
+            className="modal-overlay"
+            onClick={() => setSelectedAlert(null)}
+          >
+          <section
+            className="alert-details"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Selected alert details"
+            onClick={event => event.stopPropagation()}
+          >
             <div className="details-header">
               <h2>Selected Alert Details</h2>
 
@@ -293,20 +429,20 @@ function App() {
             </p>
 
             <p>
-              <strong>Attack Type:</strong> {selectedAlert.type}
+              <strong>Attack Family:</strong> {selectedAlert.type}
             </p>
 
             <p>
-              <strong>True Label:</strong> {selectedAlert.true_label}
+              <strong>Attack Name (dataset label):</strong> {selectedAlert.true_label}
             </p>
 
             <p>
-              <strong>Anomaly Score:</strong>{' '}
-              {selectedAlert.score.toFixed(2)}× threshold
+              <strong>Score:</strong>{' '}
+              {formatScore(selectedAlert.score)} the alert threshold ({selectedAlert.score.toFixed(2)}×)
             </p>
 
             <p>
-              <strong>Status:</strong> {selectedAlert.status}
+              <strong>Agent:</strong> {selectedAlert.status}
             </p>
 
             {selectedInvestigation ? (
@@ -319,16 +455,28 @@ function App() {
                 </p>
 
                 <p>
-                  <strong>Confidence:</strong>{' '}
+                  <strong>Confidence in verdict:</strong>{' '}
                   {(
                     selectedInvestigation.confidence_score * 100
                   ).toFixed(0)}%
                 </p>
 
                 <p>
-                  <strong>Explanation:</strong>{' '}
+                  <strong>Why the agent decided this:</strong>{' '}
                   {selectedInvestigation.explanation}
                 </p>
+
+                <p>
+                  <strong>About this attack:</strong>{' '}
+                  {describeAlert(selectedAlert.true_label)}
+                </p>
+
+                {FAMILY_INFO[selectedAlert.type] && (
+                  <p>
+                    <strong>Attack family:</strong>{' '}
+                    {FAMILY_INFO[selectedAlert.type]}
+                  </p>
+                )}
               </div>
             ) : (
               <p>
@@ -336,6 +484,7 @@ function App() {
               </p>
             )}
           </section>
+          </div>
         )}
 
         {/* AI investigation results */}
@@ -347,8 +496,7 @@ function App() {
 
           {investigations.length === 0 && (
             <p className="empty-note">
-              No investigations yet. Results will appear here once the
-              AI investigation component is connected.
+              No investigations for the alerts shown.
             </p>
           )}
 
@@ -364,12 +512,12 @@ function App() {
               </p>
 
               <p>
-                <strong>Confidence:</strong>{' '}
+                <strong>Confidence in verdict:</strong>{' '}
                 {(result.confidence_score * 100).toFixed(0)}%
               </p>
 
               <p>
-                <strong>AI Explanation:</strong>{' '}
+                <strong>Why the agent decided this:</strong>{' '}
                 {result.explanation}
               </p>
             </div>
@@ -377,8 +525,8 @@ function App() {
         </section>
 
         <p className="demo-note">
-          Live data from the detection API ({API_URL}), replaying the
-          NSL-KDD test set.
+          Replay of the {datasetName} test data, served by the detection API
+          ({API_URL}). This is recorded data, not live network traffic.
         </p>
       </main>
     </div>

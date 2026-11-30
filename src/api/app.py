@@ -1,5 +1,4 @@
 import math
-from pathlib import Path
 from typing import List, Optional
 
 import numpy as np
@@ -8,14 +7,12 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from src.detection.columns import COLUMNS, FEATURES, family
-from src.detection.preprocess import load_preprocessor, preprocess
-from src.detection.detectors import load_all
+from src.api.datasets import get_dataset, list_datasets
+from src.ingestion.model_adapter import convert_model_outputs
+from src.ingestion.investigation_bridge import investigate_records
 
-ROOT = Path(__file__).resolve().parents[2]  # repo root
-ART = str(ROOT / "artifacts")
-DEMO_PATH = ROOT / "data" / "raw" / "KDDTest+.txt"
 MAX_BATCH = 10_000
+DEFAULT_DATASET = "nslkdd"
 
 app = FastAPI(title="Anomaly Detection API")
 app.add_middleware(
@@ -25,22 +22,34 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-scaler, columns = load_preprocessor(ART)
-models = load_all(ART)
-
-# replay data for the dashboard, scored once per model and cached
-demo = pd.read_csv(DEMO_PATH, header=None, names=COLUMNS)
-X_demo = preprocess(demo, scaler, columns)
-is_attack = (demo["label"] != "normal").to_numpy()
-_cache = {}
+get_dataset(DEFAULT_DATASET)  # load the default dataset now so the first request is fast
 
 
-def run_demo(key):
-    if key not in models:
+def dataset_or_error(key):
+    try:
+        return get_dataset(key)
+    except KeyError:
+        raise HTTPException(404, f"unknown dataset: {key}")
+    except FileNotFoundError as err:  # known dataset, but its files are not there yet
+        raise HTTPException(503, str(err))
+
+
+def run_demo(ds, key):
+    try:
+        return ds.run(key)
+    except KeyError:
         raise HTTPException(404, f"unknown model: {key}")
-    if key not in _cache:
-        _cache[key] = models[key].predict(X_demo)
-    return _cache[key]
+
+
+def pick_alerts(ds, model, limit, focus):
+    out = run_demo(ds, model)
+    ratio = np.nan_to_num(out["ratio"], nan=0.0, posinf=1e6, neginf=0.0)
+    keep = out["flagged"]
+    if focus == "uncertain":
+        keep = keep & ds.run_agent()[2]
+    idx = np.where(keep)[0]
+    idx = idx[np.argsort(-ratio[idx])][:limit]  # most suspicious first
+    return idx.tolist(), ratio
 
 
 def finite(x, ndigits=None):
@@ -51,7 +60,7 @@ def finite(x, ndigits=None):
 
 
 class PredictRequest(BaseModel):
-    records: List[dict]  # raw NSL-KDD rows keyed by column name; "label" is optional
+    records: List[dict]  # raw rows keyed by column name; the label column is optional
     models: Optional[List[str]] = None  # model keys to run, defaults to all
 
 
@@ -60,38 +69,38 @@ def health():
     return {"status": "ok"}
 
 
+@app.get("/datasets")
+def datasets():
+    return list_datasets()
+
+
 @app.get("/models")
-def list_models():
-    return [
-        {
-            "key": k,
-            "name": m.name,
-            "threshold": float(m.threshold),
-            "family": "Label scarcity" if k.startswith("lr_") else "Anomaly detector",
-        }
-        for k, m in models.items()
-    ]
+def list_models(dataset: str = DEFAULT_DATASET):
+    ds = dataset_or_error(dataset)
+    return ds.model_options()
 
 
 @app.post("/predict")
-def predict(req: PredictRequest):
+def predict(req: PredictRequest, dataset: str = DEFAULT_DATASET):
+    ds = dataset_or_error(dataset)
     if not req.records:
         raise HTTPException(400, "records must not be empty")
     if len(req.records) > MAX_BATCH:
         raise HTTPException(400, f"too many records (max {MAX_BATCH})")
 
-    keys = req.models or list(models)
-    unknown = [k for k in keys if k not in models]
+    keys = req.models or list(ds.models)
+    unknown = [k for k in keys if k not in ds.models]
     if unknown:
         raise HTTPException(400, f"unknown models: {unknown}")
 
     df = pd.DataFrame(req.records)
-    missing = [c for c in FEATURES if c not in df.columns]
+    missing = [c for c in ds.features if c not in df.columns]
     if missing:
         raise HTTPException(400, f"missing columns: {missing}")
 
-    X = preprocess(df, scaler, columns)
-    out = {k: models[k].predict(X) for k in keys}
+    X = ds.preprocess(df)
+    out = {k: ds.models[k].predict(X) for k in keys}
+    label_col = ds.label_cols[0]  # "label" for NSL-KDD, "Label" for CICIDS2017
 
     results = []
     for i in range(len(df)):
@@ -106,49 +115,56 @@ def predict(req: PredictRequest):
                 for k in keys
             },
         }
-        if "label" in df.columns:
-            row["label"] = str(df["label"].iloc[i])
-            row["family"] = family(row["label"])
+        if label_col in df.columns:
+            row["label"] = str(df[label_col].iloc[i])
+            row["family"] = ds.family_of(row["label"])
         results.append(row)
     return {"results": results}
 
 
 @app.get("/summary")
-def summary(model: str = "autoencoder"):
-    flagged = run_demo(model)["flagged"]
-    tp = int((flagged & is_attack).sum())
+def summary(model: str = "autoencoder", dataset: str = DEFAULT_DATASET):
+    ds = dataset_or_error(dataset)
+    flagged = run_demo(ds, model)["flagged"]
+    tp = int((flagged & ds.is_attack).sum())
     n_flagged = int(flagged.sum())
+    n_investigated = int((flagged & ds.run_agent()[2]).sum())  # flagged AND uncertain
     return {
-        "rows": len(demo),
+        "dataset": ds.name,
+        "rows": len(ds.demo),
         "flagged": n_flagged,
         "pending": n_flagged,
         "completed": 0,
+        "investigated": n_investigated,
+        "confident": n_flagged - n_investigated,
         "precision": round(tp / max(n_flagged, 1), 4),
-        "recall": round(tp / int(is_attack.sum()), 4),
+        "recall": round(tp / max(int(ds.is_attack.sum()), 1), 4),
     }
 
 
 @app.get("/alerts")
-def alerts(model: str = "autoencoder", limit: int = Query(50, ge=1, le=1000)):
-    out = run_demo(model)
-    ratio = np.nan_to_num(out["ratio"], nan=0.0, posinf=1e6, neginf=0.0)
-    idx = np.where(out["flagged"])[0]
-    idx = idx[np.argsort(-ratio[idx])][:limit]  # most suspicious first
+def alerts(model: str = "autoencoder", limit: int = Query(50, ge=1, le=1000),
+           focus: str = "top", dataset: str = DEFAULT_DATASET):
+    ds = dataset_or_error(dataset)
+    idx, ratio = pick_alerts(ds, model, limit, focus)
+    band = ds.run_agent()[2]
     return [
         {
             "id": f"ALT-{i:05d}",
-            "type": family(demo.at[i, "label"]),
-            "true_label": demo.at[i, "label"],
+            "type": ds.family_of(ds.labels[i]),
+            "true_label": str(ds.labels[i]),
             "score": round(float(ratio[i]), 2),
-            "status": "pending",
+            "status": "investigated" if band[i] else "confident",
         }
-        for i in idx.tolist()
+        for i in idx
     ]
 
 
 @app.get("/traffic")
-def traffic(model: str = "autoencoder", buckets: int = Query(7, ge=1, le=100)):
-    flagged = run_demo(model)["flagged"]
+def traffic(model: str = "autoencoder", buckets: int = Query(7, ge=1, le=100),
+            dataset: str = DEFAULT_DATASET):
+    ds = dataset_or_error(dataset)
+    flagged = run_demo(ds, model)["flagged"]
     return [
         {"time": f"Window {n + 1}", "normal": int((~part).sum()), "anomalies": int(part.sum())}
         for n, part in enumerate(np.array_split(flagged, buckets))
@@ -156,5 +172,24 @@ def traffic(model: str = "autoencoder", buckets: int = Query(7, ge=1, le=100)):
 
 
 @app.get("/investigations")
-def investigations():
-    return []  # filled in when the agent exists
+def investigations(model: str = "autoencoder", limit: int = Query(50, ge=1, le=1000),
+                   focus: str = "top", dataset: str = DEFAULT_DATASET):
+    ds = dataset_or_error(dataset)
+    idx, ratio = pick_alerts(ds, model, limit, focus)
+
+    records = convert_model_outputs(
+        anomaly_scores=[float(ratio[i]) for i in idx],
+        predictions=[1 for i in idx],
+        dataset=ds.name,
+    )
+
+    for record, i in zip(records, idx):
+        record["record_index"] = i
+        record["alert_id"] = f"ALT-{i:05d}"
+
+    queue = investigate_records(ds, records)
+
+    return [
+        queue.get_result(alert.alert_id).to_dict()
+        for alert in queue.get_all_alerts()
+    ]

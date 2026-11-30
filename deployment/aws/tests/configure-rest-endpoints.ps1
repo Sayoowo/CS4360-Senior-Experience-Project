@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 $env:AWS_PAGER = ""
 
 $region = "us-east-2"
@@ -44,6 +44,7 @@ Confirm-AwsSuccess "Unable to retrieve root resource."
 
 $endpoints = @(
     "health",
+    "datasets",
     "models",
     "summary",
     "traffic",
@@ -180,4 +181,4 @@ foreach ($endpoint in $endpoints) {
     Write-Host "CONFIGURED: /$endpoint"
 }
 
-Write-Host "`nALL FIVE REST ENDPOINTS CONFIGURED"
+Write-Host "`nALL SIX ADDITIONAL REST ENDPOINTS CONFIGURED"

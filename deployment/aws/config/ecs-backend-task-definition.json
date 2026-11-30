@@ -20,7 +20,7 @@
                                                                           }
                                                           },
                                      "essential":  true,
-                                     "image":  "006321331637.dkr.ecr.us-east-2.amazonaws.com/cs4360-anomaly-backend:v1",
+                                     "image":  "006321331637.dkr.ecr.us-east-2.amazonaws.com/cs4360-anomaly-backend:v2",
                                      "portMappings":  [
                                                           {
                                                               "containerPort":  8000,

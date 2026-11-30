@@ -29,7 +29,7 @@ class AlertReplay:
                 f"Detection result is missing required fields: {missing}"
             )
 
-        return Alert(
+        alert = Alert(
             dataset=result["dataset"],
             record_index=result["record_index"],
             anomaly_score=result["anomaly_score"],
@@ -38,6 +38,11 @@ class AlertReplay:
             attack_type=result.get("attack_type"),
             features=result.get("features", {}),
         )
+
+        if "alert_id" in result:
+            alert.alert_id = result["alert_id"]
+
+        return alert
 
     def ingest_result(self, result):
         if self.anomalies_only:

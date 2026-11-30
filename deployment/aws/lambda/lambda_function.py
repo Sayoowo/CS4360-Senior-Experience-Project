@@ -8,6 +8,7 @@ import ipaddress
 
 ALLOWED_ROUTES = {
     "/health",
+    "/datasets",
     "/models",
     "/summary",
     "/alerts",
@@ -18,6 +19,7 @@ ALLOWED_ROUTES = {
 
 WEBSOCKET_ACTIONS = {
     "getHealth": "/health",
+    "getDatasets": "/datasets",
     "getModels": "/models",
     "getSummary": "/summary",
     "getAlerts": "/alerts",
@@ -144,6 +146,26 @@ def websocket_request(event):
 
     query_params = {}
 
+    if "dataset" in message:
+
+        if message["dataset"] not in ("nslkdd", "cicids2017"):
+            return response(200, {
+                "statusCode": 400,
+                "error": "Invalid dataset"
+            })
+
+        query_params["dataset"] = message["dataset"]
+
+    if "focus" in message:
+
+        if message["focus"] not in ("top", "uncertain"):
+            return response(200, {
+                "statusCode": 400,
+                "error": "Invalid focus"
+            })
+
+        query_params["focus"] = message["focus"]
+
     if "model" in message:
 
         if not isinstance(message["model"], str):
@@ -154,7 +176,7 @@ def websocket_request(event):
 
         query_params["model"] = message["model"]
 
-    if action == "getAlerts":
+    if action in {"getAlerts", "getInvestigations"}:
 
         limit = message.get("limit", 5)
 
