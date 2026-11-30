@@ -8,7 +8,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from src.api.datasets import get_dataset, list_datasets
-from src.ingestion.result import InvestigationResult
+from src.ingestion.model_adapter import convert_model_outputs
+from src.ingestion.investigation_bridge import investigate_records
 
 MAX_BATCH = 10_000
 DEFAULT_DATASET = "nslkdd"
@@ -174,17 +175,21 @@ def traffic(model: str = "autoencoder", buckets: int = Query(7, ge=1, le=100),
 def investigations(model: str = "autoencoder", limit: int = Query(50, ge=1, le=1000),
                    focus: str = "top", dataset: str = DEFAULT_DATASET):
     ds = dataset_or_error(dataset)
-    prob, reasons, _ = ds.run_agent()
-    idx, _ = pick_alerts(ds, model, limit, focus)  # same alerts, same order as /alerts
-    results = []
-    for i in idx:
-        verdict, confidence = ds.agent.verdict(prob[i])
-        results.append(
-            InvestigationResult(
-                alert_id=f"ALT-{i:05d}",
-                verdict=verdict,
-                confidence_score=confidence,
-                explanation=reasons[i],
-            ).to_dict()
-        )
-    return results
+    idx, ratio = pick_alerts(ds, model, limit, focus)
+
+    records = convert_model_outputs(
+        anomaly_scores=[float(ratio[i]) for i in idx],
+        predictions=[1 for i in idx],
+        dataset=ds.name,
+    )
+
+    for record, i in zip(records, idx):
+        record["record_index"] = i
+        record["alert_id"] = f"ALT-{i:05d}"
+
+    queue = investigate_records(ds, records)
+
+    return [
+        queue.get_result(alert.alert_id).to_dict()
+        for alert in queue.get_all_alerts()
+    ]

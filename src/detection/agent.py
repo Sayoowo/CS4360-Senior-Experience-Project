@@ -67,8 +67,8 @@ class Agent:
         if p >= self.escalate_at: return "malicious", float(p)
         if p >= self.review_at: return "suspicious", float(p)
         return "benign", float(1 - p)
-    
-    
+
+
     def investigate(self, df_raw, scores):
         prior, p_if = self.prior(scores)
         prob = prior.copy()
@@ -91,4 +91,3 @@ class Agent:
                           f"({self.zone_low:.0%} to {self.zone_high:.0%}), "
                           f"so no extra evidence was needed.")
         return prob, reasons
-    

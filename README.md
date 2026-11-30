@@ -1422,3 +1422,7 @@ python -m src.data.prepare_cicids_data
 This will regenerate the processed CICIDS2017 model-data handoff locally.
 
 If new Python packages are installed for the project, update `requirements.txt` so the rest of the team can install the same dependencies.
+
+## Combined V2 integration
+
+See [Combined Backend Integration V2](deployment/aws/INTEGRATION_V2.md) for the updated architecture, AWS configuration, test results, model evaluation and limitations.

@@ -1,0 +1,46 @@
+{
+    "runtimePlatform":  {
+                            "operatingSystemFamily":  "LINUX",
+                            "cpuArchitecture":  "X86_64"
+                        },
+    "networkMode":  "awsvpc",
+    "cpu":  "512",
+    "requiresCompatibilities":  [
+                                    "FARGATE"
+                                ],
+    "containerDefinitions":  [
+                                 {
+                                     "name":  "anomaly-backend",
+                                     "logConfiguration":  {
+                                                              "logDriver":  "awslogs",
+                                                              "options":  {
+                                                                              "awslogs-region":  "us-east-2",
+                                                                              "awslogs-stream-prefix":  "ecs",
+                                                                              "awslogs-group":  "/ecs/cs4360-anomaly-backend"
+                                                                          }
+                                                          },
+                                     "essential":  true,
+                                     "image":  "006321331637.dkr.ecr.us-east-2.amazonaws.com/cs4360-anomaly-backend:v2",
+                                     "portMappings":  [
+                                                          {
+                                                              "containerPort":  8000,
+                                                              "protocol":  "tcp",
+                                                              "hostPort":  8000
+                                                          }
+                                                      ],
+                                     "healthCheck":  {
+                                                         "retries":  3,
+                                                         "command":  [
+                                                                         "CMD-SHELL",
+                                                                         "python -c \"import urllib.request; urllib.request.urlopen(\u0027http://127.0.0.1:8000/health\u0027, timeout=5)\" || exit 1"
+                                                                     ],
+                                                         "timeout":  10,
+                                                         "interval":  30,
+                                                         "startPeriod":  120
+                                                     }
+                                 }
+                             ],
+    "family":  "cs4360-anomaly-backend",
+    "executionRoleArn":  "arn:aws:iam::006321331637:role/ecsTaskExecutionRole",
+    "memory":  "1024"
+}

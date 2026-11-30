@@ -25,3 +25,10 @@ data/processed/*
 # OS files
 .DS_Store
 Thumbs.db
+# Generated AWS deployment files
+deployment/aws/config/*-backup.json
+deployment/aws/config/lambda-backend-environment.json
+deployment/aws/lambda/*.zip
+deployment/aws/lambda/*-backup.py
+deployment/aws/lambda/*-response.json
+deployment/aws/lambda/websocket-test-event.json

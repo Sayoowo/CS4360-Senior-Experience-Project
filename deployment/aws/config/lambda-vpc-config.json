@@ -1,0 +1,9 @@
+{
+    "SecurityGroupIds":  [
+                             "sg-08d9105478c0d16b6"
+                         ],
+    "SubnetIds":  [
+                      "subnet-0c0287681d82cf36f",
+                      "subnet-08eb25bb86295fa34"
+                  ]
+}

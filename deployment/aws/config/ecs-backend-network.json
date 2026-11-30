@@ -1,0 +1,11 @@
+{
+    "awsvpcConfiguration":  {
+                                "subnets":  [
+                                                "subnet-0c0287681d82cf36f"
+                                            ],
+                                "assignPublicIp":  "ENABLED",
+                                "securityGroups":  [
+                                                       "sg-07e43638e03f97a5c"
+                                                   ]
+                            }
+}
